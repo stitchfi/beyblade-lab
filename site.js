@@ -39,3 +39,193 @@ const PAGES = [
       BEYBLADE® 是 Takara Tomy 的商標，本站為個人製作的教學網站，與 Takara Tomy 無關。`;
   }
 })();
+
+// ===== 朗讀：段落旁的 🔊 念整段，右下角「點讀」打開後點哪句念哪句 =====
+// 有些頁面的內容是後面的程式才畫出來，所以等整頁載入完再加按鈕。
+document.addEventListener("DOMContentLoaded", function () {
+  const synth = window.speechSynthesis;
+  if (!synth || typeof SpeechSynthesisUtterance === "undefined") return;
+
+  const RATES = [
+    [0.75, "🐢 慢慢念"],
+    [0.95, "🐇 正常"],
+  ];
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 不能存也沒關係 */ } },
+  };
+  let rateIdx = store.get("tts-rate") === "1" ? 1 : 0;
+  let pointMode = false;
+  let queue = [];
+  let reading = null;
+  let voice = null;
+
+  function pickVoice() {
+    const vs = synth.getVoices();
+    const by = (re) => vs.find((v) => re.test(v.lang.replace("_", "-")));
+    voice = by(/^zh-TW/i) || by(/^cmn.*TW/i) || by(/^zh-Hant/i) || by(/^zh-CN/i) || by(/^cmn/i) || by(/^zh(?!-HK)/i) || null;
+  }
+  pickVoice();
+  if (synth.addEventListener) synth.addEventListener("voiceschanged", pickVoice);
+
+  // 把畫面上的文字整理成好念的句子
+  function clean(text) {
+    return text
+      .replace(/[\p{Extended_Pictographic}️‍←→↑↓↻↺▶⏸⏹✔]/gu, " ")
+      .replace(/([A-Z]{1,3})-(\d)/g, "$1 $2")
+      .replace(/(\d)-(\d)/g, "$1 $2")
+      .replace(/[｜|]/g, "，")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function readableText(el) {
+    const c = el.cloneNode(true);
+    c.querySelectorAll("button, select, input, svg, canvas, video, script, style, nav, .controls, .screen, .tts-btn, .print-bar, .pager, h2 > .n").forEach((x) => x.remove());
+    c.querySelectorAll("td, th").forEach((x) => x.append("，"));
+    // 圖說只念粗體的說明，不念作者和授權
+    c.querySelectorAll("figcaption").forEach((f) => {
+      const b = f.querySelector("b");
+      f.textContent = b ? b.textContent : "";
+    });
+    c.querySelectorAll("li, p, h1, h2, h3, tr, figcaption, .step, .card").forEach((x) => x.append("。"));
+    const holder = document.createElement("div");
+    holder.style.cssText = "position:absolute;left:-9999px;top:0;width:600px";
+    holder.appendChild(c);
+    document.body.appendChild(holder);
+    const t = c.innerText;
+    holder.remove();
+    return clean(t).replace(/([。！？])[\s。]+/g, "$1").replace(/^[\s。，]+/, "");
+  }
+
+  function chunks(text) {
+    const out = [];
+    text.split(/(?<=[。！？!?；])/).forEach((s) => {
+      s = s.trim();
+      while (s.length > 80) {
+        const cut = s.lastIndexOf("，", 80);
+        const at = cut > 20 ? cut + 1 : 80;
+        out.push(s.slice(0, at));
+        s = s.slice(at);
+      }
+      if (s && /[\p{L}\p{N}]/u.test(s)) out.push(s);
+    });
+    return out;
+  }
+
+  function mark(el) {
+    if (reading) reading.classList.remove("tts-reading");
+    reading = el;
+    if (el) el.classList.add("tts-reading");
+    stopBtn.hidden = !el;
+  }
+
+  function stop() {
+    queue = [];
+    synth.cancel();
+    mark(null);
+  }
+
+  function next() {
+    const s = queue.shift();
+    if (!s) {
+      mark(null);
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(s);
+    u.lang = voice ? voice.lang : "zh-TW";
+    if (voice) u.voice = voice;
+    u.rate = RATES[rateIdx][0];
+    u.onend = next;
+    u.onerror = (e) => {
+      if (e.error !== "interrupted" && e.error !== "canceled") next();
+    };
+    synth.speak(u);
+  }
+
+  function speak(text, el) {
+    stop();
+    queue = chunks(text);
+    if (!queue.length) return;
+    mark(el);
+    // 有些瀏覽器 cancel 之後馬上 speak 會沒聲音，稍等一下
+    setTimeout(next, 60);
+  }
+
+  // 右下角的朗讀工具列
+  const bar = document.createElement("div");
+  bar.className = "tts-bar";
+  bar.innerHTML = `
+    <button type="button" class="tts-point" aria-pressed="false">👆 點讀：關</button>
+    <button type="button" class="tts-rate"></button>
+    <button type="button" class="tts-stop" hidden>⏹ 停</button>`;
+  document.body.appendChild(bar);
+  const pointBtn = bar.querySelector(".tts-point");
+  const rateBtn = bar.querySelector(".tts-rate");
+  const stopBtn = bar.querySelector(".tts-stop");
+  rateBtn.textContent = RATES[rateIdx][1];
+
+  pointBtn.onclick = () => {
+    pointMode = !pointMode;
+    document.body.classList.toggle("tts-point-on", pointMode);
+    pointBtn.setAttribute("aria-pressed", String(pointMode));
+    pointBtn.textContent = pointMode ? "👆 點讀：開" : "👆 點讀：關";
+    if (pointMode) speak("點讀打開了。點一下文字，我就念給你聽。", null);
+    else stop();
+  };
+  rateBtn.onclick = () => {
+    rateIdx = (rateIdx + 1) % RATES.length;
+    rateBtn.textContent = RATES[rateIdx][1];
+    store.set("tts-rate", String(rateIdx));
+  };
+  stopBtn.onclick = stop;
+
+  // 段落標題旁的 🔊：念整段
+  function addBtn(heading, getText, label) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tts-btn";
+    b.textContent = "🔊";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (reading && b.closest(".tts-reading") === reading) stop();
+      else {
+        const [text, el] = getText();
+        speak(text, el);
+      }
+    };
+    heading.appendChild(b);
+  }
+
+  document.querySelectorAll(".lesson-top h1, .hero h1").forEach((h) => {
+    const box = h.closest(".lesson-top, .hero");
+    addBtn(h, () => [readableText(box), box], "念這頁的介紹");
+  });
+  document.querySelectorAll("main h2").forEach((h) => {
+    // 有的 .section 只包住標題，內容在外層的 .type-sec
+    let box = h.closest(".section");
+    if (!box || box.children.length === 1) box = h.closest(".type-sec") || box;
+    if (!box) return;
+    addBtn(h, () => [readableText(box), box], "念這一段");
+  });
+
+  // 點讀模式：點哪句念哪句
+  const BLOCK = "li, p, td, th, h1, h2, h3, figcaption, .question, .step, .toc-card, .ex, .finish, .part, .note";
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!pointMode) return;
+      const t = e.target;
+      if (t.closest(".tts-bar, .top, .pager, button, input, select, textarea, label, summary, canvas, video, .screen, .controls")) return;
+      const el = t.closest(BLOCK);
+      if (!el || !el.closest("main")) return;
+      e.preventDefault();
+      speak(readableText(el), el);
+    },
+    true
+  );
+
+  window.addEventListener("pagehide", stop);
+});
