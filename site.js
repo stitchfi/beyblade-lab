@@ -44,7 +44,16 @@ const PAGES = [
 // 有些頁面的內容是後面的程式才畫出來，所以等整頁載入完再加按鈕。
 document.addEventListener("DOMContentLoaded", function () {
   const synth = window.speechSynthesis;
-  if (!synth || typeof SpeechSynthesisUtterance === "undefined") return;
+  if (!synth || typeof SpeechSynthesisUtterance === "undefined") {
+    // LINE、Facebook 等 App 內建的瀏覽器常常不能朗讀：告訴大人怎麼改用一般瀏覽器
+    const tip = document.createElement("div");
+    tip.className = "tts-bar";
+    tip.innerHTML = `<button type="button" class="tts-point">🔇 為什麼不能朗讀？</button>`;
+    tip.querySelector("button").onclick = () =>
+      alert("這個瀏覽器不支援朗讀。\n\n如果是在 LINE 或 Facebook 裡打開的，請按右上角的選單，選「用預設瀏覽器開啟」或「在 Safari／Chrome 中開啟」，就可以用朗讀功能了。");
+    document.body.appendChild(tip);
+    return;
+  }
 
   const RATES = [
     [0.75, "🐢 慢慢念"],
@@ -68,10 +77,11 @@ document.addEventListener("DOMContentLoaded", function () {
   pickVoice();
   if (synth.addEventListener) synth.addEventListener("voiceschanged", pickVoice);
 
-  // 把畫面上的文字整理成好念的句子
+  // 把畫面上的文字整理成好念的句子。
+  // 不用 \p{...} 和 (?<=) 這類新寫法，舊版 iPhone Safari 會讀不懂整個檔案。
   function clean(text) {
     return text
-      .replace(/[\p{Extended_Pictographic}️‍←→↑↓↻↺▶⏸⏹✔]/gu, " ")
+      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[←-⇿⌀-⏿☀-➿⬀-⯿️‍⃣]/g, " ")
       .replace(/([A-Z]{1,3})-(\d)/g, "$1 $2")
       .replace(/(\d)-(\d)/g, "$1 $2")
       .replace(/[｜|]/g, "，")
@@ -81,7 +91,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function readableText(el) {
     const c = el.cloneNode(true);
-    c.querySelectorAll("button, select, input, svg, canvas, video, script, style, nav, .controls, .screen, .tts-btn, .print-bar, .pager, h2 > .n").forEach((x) => x.remove());
+    c.querySelectorAll("button, select, input, svg, canvas, video, script, style, nav, .controls, .screen, .tts-btn, .print-bar, .pager, h2 > .n, .art p").forEach((x) => x.remove());
     c.querySelectorAll("td, th").forEach((x) => x.append("，"));
     // 圖說只念粗體的說明，不念作者和授權
     c.querySelectorAll("figcaption").forEach((f) => {
@@ -100,7 +110,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function chunks(text) {
     const out = [];
-    text.split(/(?<=[。！？!?；])/).forEach((s) => {
+    text.replace(/([。！？!?；][」』）]?)/g, "$1\n").split("\n").forEach((s) => {
       s = s.trim();
       while (s.length > 80) {
         const cut = s.lastIndexOf("，", 80);
@@ -108,7 +118,7 @@ document.addEventListener("DOMContentLoaded", function () {
         out.push(s.slice(0, at));
         s = s.slice(at);
       }
-      if (s && /[\p{L}\p{N}]/u.test(s)) out.push(s);
+      if (s && /[0-9A-Za-z㐀-鿿]/.test(s)) out.push(s);
     });
     return out;
   }
